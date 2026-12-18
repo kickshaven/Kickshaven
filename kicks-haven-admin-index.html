@@ -1,0 +1,290 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f5f1e9">
+  <title>Kicks Haven | Admin</title>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <style>
+    :root{--ink:#211f1b;--paper:#f5f1e9;--line:#ded7cb;--muted:#756f66}
+    *{box-sizing:border-box}
+    body{margin:0;background:var(--paper);color:var(--ink);font-family:Arial,sans-serif;padding:20px}
+    main{max-width:680px;margin:0 auto}
+    header{padding:18px 0 22px;border-bottom:1px solid var(--line);margin-bottom:22px}
+    h1{font: bold 30px Georgia,serif;letter-spacing:1px;margin:0}
+    .sub{font-size:12px;letter-spacing:2px;color:var(--muted);margin-top:7px}
+    .card{background:#fff;border:1px solid var(--line);border-radius:12px;padding:18px;margin:16px 0}
+    h2{font-size:18px;margin:0 0 14px}
+    input,textarea,button{display:block;width:100%;padding:13px;margin:9px 0;border:1px solid var(--line);border-radius:7px;font:inherit}
+    textarea{min-height:80px;resize:vertical}
+    button{background:var(--ink);color:white;border:0;font-weight:bold;cursor:pointer}
+    button.secondary{background:#eee9e0;color:var(--ink)}
+    button.danger{background:#8d3029;color:white}
+    button.small{display:inline-block;width:auto;padding:9px 12px;margin:8px 6px 0 0;font-size:13px}
+    label{display:block;font-size:13px;color:var(--muted);margin-top:12px}
+    .hidden{display:none!important}
+    .hint{font-size:12px;color:var(--muted);line-height:1.5}
+    #message,#loginMessage{font-size:14px;line-height:1.5;margin-top:10px;overflow-wrap:anywhere}
+    .product{border-top:1px solid #eee;padding:15px 0;min-height:110px}
+    .product img{width:88px;height:88px;object-fit:cover;border-radius:8px;float:left;margin:0 13px 8px 0}
+    .product:after{content:"";display:block;clear:both}
+    .product-name{font-weight:bold}
+    .empty{color:var(--muted);font-size:14px}
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>KICKS HAVEN</h1>
+    <div class="sub">PRIVATE STORE MANAGEMENT</div>
+  </header>
+
+  <section id="login" class="card">
+    <h2>Admin login</h2>
+    <p class="hint">Sign in with the admin email and password you created in Supabase Authentication.</p>
+    <input id="email" type="email" autocomplete="username" placeholder="Admin email">
+    <input id="password" type="password" autocomplete="current-password" placeholder="Password">
+    <button id="loginButton" type="button">Log in</button>
+    <div id="loginMessage" role="status"></div>
+  </section>
+
+  <section id="dashboard" class="hidden">
+    <div class="card">
+      <h2 id="formTitle">Add a sneaker</h2>
+      <input id="name" type="text" placeholder="Sneaker name">
+      <input id="price" type="number" min="0" step="0.01" placeholder="Price (₦)">
+      <input id="sizes" type="text" placeholder="Sizes, separated by commas (e.g. 40, 41, 42)">
+      <input id="stock" type="number" min="0" step="1" placeholder="Stock quantity">
+      <textarea id="description" placeholder="Product description"></textarea>
+      <label for="photo">Product photo</label>
+      <input id="photo" type="file" accept="image/*">
+      <p class="hint">Choose a photo from your iPhone. Large images may take longer to upload.</p>
+      <button id="saveButton" type="button">Save product</button>
+      <button id="cancelButton" class="secondary hidden" type="button">Cancel edit</button>
+      <div id="message" role="status"></div>
+    </div>
+
+    <div class="card">
+      <h2>Your sneakers</h2>
+      <div id="products" class="empty">Loading products…</div>
+    </div>
+    <button id="logoutButton" class="secondary" type="button">Log out</button>
+  </section>
+</main>
+
+<script>
+(() => {
+  // Replace these two placeholders with your Supabase Project URL and Publishable key.
+  // Never put a Supabase Secret key or service_role key in this file.
+  const SUPABASE_URL = "PASTE_YOUR_PROJECT_URL_HERE";
+  const SUPABASE_PUBLISHABLE_KEY = "PASTE_YOUR_PUBLISHABLE_KEY_HERE";
+
+  const $ = (id) => document.getElementById(id);
+  const configReady =
+    SUPABASE_URL.startsWith("https://") &&
+    !SUPABASE_URL.includes("PASTE_") &&
+    SUPABASE_PUBLISHABLE_KEY &&
+    !SUPABASE_PUBLISHABLE_KEY.includes("PASTE_");
+
+  let db = null;
+  let editingId = null;
+  let currentImageUrl = null;
+
+  function message(text, target = "message") {
+    $(target).textContent = text;
+  }
+
+  function escapeHTML(value) {
+    return String(value ?? "").replace(/[&<>"']/g, c => ({
+      "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;"
+    })[c]);
+  }
+
+  function showDashboard() {
+    $("login").classList.add("hidden");
+    $("dashboard").classList.remove("hidden");
+    loadProducts();
+  }
+
+  async function login() {
+    if (!configReady) {
+      message("The Supabase URL and Publishable key still need to be added to this file.", "loginMessage");
+      return;
+    }
+    const email = $("email").value.trim();
+    const password = $("password").value;
+    if (!email || !password) {
+      message("Enter your admin email and password.", "loginMessage");
+      return;
+    }
+    $("loginButton").disabled = true;
+    message("Signing in…", "loginMessage");
+    const { error } = await db.auth.signInWithPassword({ email, password });
+    $("loginButton").disabled = false;
+    if (error) {
+      message(error.message, "loginMessage");
+      return;
+    }
+    message("");
+    showDashboard();
+  }
+
+  async function logout() {
+    if (db) await db.auth.signOut();
+    $("dashboard").classList.add("hidden");
+    $("login").classList.remove("hidden");
+    $("password").value = "";
+  }
+
+  async function loadProducts() {
+    $("products").textContent = "Loading products…";
+    const { data, error } = await db.from("products")
+      .select("id,name,price,sizes,stock,image_url,description,active")
+      .order("created_at", { ascending: false });
+    if (error) {
+      $("products").textContent = "Could not load products: " + error.message;
+      return;
+    }
+    if (!data || data.length === 0) {
+      $("products").innerHTML = '<p class="empty">No visible products yet. Add your first sneaker above.</p>';
+      return;
+    }
+    $("products").innerHTML = data.map(p => `
+      <div class="product">
+        ${p.image_url ? `<img src="${escapeHTML(p.image_url)}" alt="">` : ""}
+        <div class="product-name">${escapeHTML(p.name)}</div>
+        <div>₦${Number(p.price).toLocaleString("en-NG")}</div>
+        <div>Sizes: ${escapeHTML((p.sizes || []).join(", "))}</div>
+        <div>Stock: ${escapeHTML(p.stock ?? 0)}</div>
+        <button class="small secondary" type="button" data-edit="${escapeHTML(p.id)}">Edit</button>
+        <button class="small danger" type="button" data-delete="${escapeHTML(p.id)}">Delete</button>
+      </div>
+    `).join("");
+  }
+
+  async function saveProduct() {
+    const name = $("name").value.trim();
+    const priceText = $("price").value;
+    const price = Number(priceText);
+    const stock = Number($("stock").value || 0);
+    const sizes = $("sizes").value.split(",").map(s => s.trim()).filter(Boolean);
+    const description = $("description").value.trim();
+    const photo = $("photo").files[0];
+
+    if (!name || priceText === "" || !Number.isFinite(price) || price < 0) {
+      message("Enter a product name and a valid price.");
+      return;
+    }
+    if (!Number.isInteger(stock) || stock < 0) {
+      message("Stock must be a whole number of zero or more.");
+      return;
+    }
+
+    $("saveButton").disabled = true;
+    message("Saving product…");
+    let image_url = currentImageUrl;
+
+    if (photo) {
+      if (!photo.type.startsWith("image/")) {
+        message("Please choose an image file.");
+        $("saveButton").disabled = false;
+        return;
+      }
+      const extension = (photo.name.split(".").pop() || "jpg").toLowerCase().replace(/[^a-z0-9]/g, "");
+      const path = `${Date.now()}-${Math.random().toString(36).slice(2)}.${extension}`;
+      const { error: uploadError } = await db.storage.from("product-images")
+        .upload(path, photo, { upsert: false, contentType: photo.type });
+      if (uploadError) {
+        message("Photo upload failed: " + uploadError.message);
+        $("saveButton").disabled = false;
+        return;
+      }
+      const { data: publicData } = db.storage.from("product-images").getPublicUrl(path);
+      image_url = publicData.publicUrl;
+    }
+
+    const product = { name, price, sizes, stock, description, image_url, active: true };
+    let result;
+    if (editingId) {
+      result = await db.from("products").update(product).eq("id", editingId);
+    } else {
+      result = await db.from("products").insert(product);
+    }
+    $("saveButton").disabled = false;
+    if (result.error) {
+      message("Could not save product: " + result.error.message);
+      return;
+    }
+    message("Product saved.");
+    resetForm();
+    await loadProducts();
+  }
+
+  async function editProduct(id) {
+    const { data, error } = await db.from("products").select("*").eq("id", id).single();
+    if (error) {
+      message("Could not open product: " + error.message);
+      return;
+    }
+    editingId = id;
+    currentImageUrl = data.image_url || null;
+    $("name").value = data.name || "";
+    $("price").value = data.price ?? "";
+    $("sizes").value = (data.sizes || []).join(", ");
+    $("stock").value = data.stock ?? 0;
+    $("description").value = data.description || "";
+    $("photo").value = "";
+    $("formTitle").textContent = "Edit sneaker";
+    $("saveButton").textContent = "Update product";
+    $("cancelButton").classList.remove("hidden");
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  async function deleteProduct(id) {
+    if (!window.confirm("Delete this sneaker from the products table?")) return;
+    const { error } = await db.from("products").delete().eq("id", id);
+    if (error) {
+      message("Delete failed: " + error.message);
+      return;
+    }
+    message("Product deleted.");
+    await loadProducts();
+  }
+
+  function resetForm() {
+    editingId = null;
+    currentImageUrl = null;
+    ["name", "price", "sizes", "stock", "description", "photo"].forEach(id => $(id).value = "");
+    $("formTitle").textContent = "Add a sneaker";
+    $("saveButton").textContent = "Save product";
+    $("cancelButton").classList.add("hidden");
+  }
+
+  $("loginButton").addEventListener("click", login);
+  $("logoutButton").addEventListener("click", logout);
+  $("saveButton").addEventListener("click", saveProduct);
+  $("cancelButton").addEventListener("click", resetForm);
+  $("products").addEventListener("click", event => {
+    const editId = event.target.getAttribute("data-edit");
+    const deleteId = event.target.getAttribute("data-delete");
+    if (editId) editProduct(editId);
+    if (deleteId) deleteProduct(deleteId);
+  });
+
+  if (!configReady) {
+    message("This dashboard file still needs your Supabase Project URL and Publishable key.", "loginMessage");
+  } else {
+    db = window.supabase.createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY);
+    db.auth.getSession().then(({ data, error }) => {
+      if (error) message(error.message, "loginMessage");
+      else if (data.session) showDashboard();
+    });
+    db.auth.onAuthStateChange((_event, session) => {
+      if (session) showDashboard();
+    });
+  }
+})();
+</script>
+</body>
+</html>
